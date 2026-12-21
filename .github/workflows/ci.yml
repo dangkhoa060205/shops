@@ -53,6 +53,29 @@ jobs:
       - name: Cài Docker Buildx
         uses: docker/setup-buildx-action@v4
 
+      # Bước 1: build bản amd64 vào máy runner để quét (chưa push)
+      - name: Build image để quét
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Bước 2: quét lỗ hổng. Có lỗ hổng HIGH/CRITICAL đã có bản vá thì dừng.
+      - name: Quét image bằng Trivy
+        uses: aquasecurity/trivy-action@v0.35.0
+        with:
+          image-ref: ${{ env.IMAGE }}:${{ env.TAG }}
+          version: v0.69.3
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      # Bước 3: qua quét rồi mới build đủ amd64 + arm64 và push.
+      # Bản amd64 lấy lại từ cache nên gần như không tốn thời gian.
       - name: Đăng nhập GHCR
         if: github.event_name == 'push'
         uses: docker/login-action@v4
@@ -62,12 +85,12 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build và push image (amd64 + arm64)
+        if: github.event_name == 'push'
         uses: docker/build-push-action@v7
         with:
           context: .
-          # amd64: máy Intel/AMD, runner GitHub. arm64: Mac chip Apple M1-M4
           platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name == 'push' }}   # PR chỉ build, không push
+          push: true
           tags: |
             ${{ env.IMAGE }}:${{ env.TAG }}
             ${{ env.IMAGE }}:latest
